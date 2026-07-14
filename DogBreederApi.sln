@@ -1,0 +1,36 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{2C55EAAF-E7ED-4DFB-8DAC-11FEB826B7CD}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DogBreederApi", "src\DogBreederApi\DogBreederApi.csproj", "{7E820D63-51A1-42EE-AE49-7F9C7582B672}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{744D6078-7FFA-444C-A855-703AB612A82F}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DogBreederApi.Tests", "tests\DogBreederApi.Tests\DogBreederApi.Tests.csproj", "{8157CF09-09A6-4D61-9D10-83F140541B7D}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{7E820D63-51A1-42EE-AE49-7F9C7582B672}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7E820D63-51A1-42EE-AE49-7F9C7582B672}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7E820D63-51A1-42EE-AE49-7F9C7582B672}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7E820D63-51A1-42EE-AE49-7F9C7582B672}.Release|Any CPU.Build.0 = Release|Any CPU
+		{8157CF09-09A6-4D61-9D10-83F140541B7D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8157CF09-09A6-4D61-9D10-83F140541B7D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8157CF09-09A6-4D61-9D10-83F140541B7D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8157CF09-09A6-4D61-9D10-83F140541B7D}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{7E820D63-51A1-42EE-AE49-7F9C7582B672} = {2C55EAAF-E7ED-4DFB-8DAC-11FEB826B7CD}
+		{8157CF09-09A6-4D61-9D10-83F140541B7D} = {744D6078-7FFA-444C-A855-703AB612A82F}
+	EndGlobalSection
+EndGlobal

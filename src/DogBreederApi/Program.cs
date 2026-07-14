@@ -1,0 +1,59 @@
+using DogBreederApi.Application.Interfaces;
+using DogBreederApi.Application.Services;
+using DogBreederApi.Domain.Interfaces;
+using DogBreederApi.Infrastructure.Persistence;
+using DogBreederApi.Infrastructure.Persistence.Repositories;
+using DogBreederApi.Infrastructure.Services;
+using DogBreederApi.Middlewares;
+using DogBreederApi.Filters;
+using Microsoft.EntityFrameworkCore;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseSqlite("Data Source=dogbreeder.db"));
+
+builder.Services.AddSingleton(TimeProvider.System);
+
+// Domain / Infrastructure
+builder.Services.AddScoped<ILitterRepository, LitterRepository>();
+builder.Services.AddScoped<IBreederBenefitRepository, BreederBenefitRepository>();
+builder.Services.AddScoped<IAuditLogRepository, AuditLogRepository>();
+builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
+builder.Services.AddScoped<INotificationService, MockNotificationService>();
+
+// Application
+builder.Services.AddScoped<ILitterAppService, LitterAppService>();
+
+builder.Services.AddControllers()
+    .AddJsonOptions(o =>
+    {
+        o.JsonSerializerOptions.Converters.Add(
+            new System.Text.Json.Serialization.JsonStringEnumConverter());
+    });
+
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen(c =>
+{
+    c.OperationFilter<SwaggerHeaderFilter>();
+});
+
+var app = builder.Build();
+
+app.UseMiddleware<ExceptionHandlingMiddleware>();
+
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
+
+app.MapControllers();
+
+using (var scope = app.Services.CreateScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    db.Database.EnsureCreated();
+}
+
+app.Run();
