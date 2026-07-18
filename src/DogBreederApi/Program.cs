@@ -22,6 +22,10 @@ builder.Services.AddScoped<IAuditLogRepository, AuditLogRepository>();
 builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 builder.Services.AddScoped<INotificationService, MockNotificationService>();
 
+// Current breeder context (forwarding registration — same instance per request)
+builder.Services.AddScoped<CurrentBreederContext>();
+builder.Services.AddScoped<ICurrentBreederContext>(sp => sp.GetRequiredService<CurrentBreederContext>());
+
 // Application
 builder.Services.AddScoped<ILitterAppService, LitterAppService>();
 
@@ -41,6 +45,7 @@ builder.Services.AddSwaggerGen(c =>
 var app = builder.Build();
 
 app.UseMiddleware<ExceptionHandlingMiddleware>();
+app.UseMiddleware<BreederIdentificationMiddleware>();
 
 if (app.Environment.IsDevelopment())
 {
