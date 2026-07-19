@@ -29,6 +29,16 @@ builder.Services.AddScoped<ICurrentBreederContext>(sp => sp.GetRequiredService<C
 // Application
 builder.Services.AddScoped<ILitterAppService, LitterAppService>();
 
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("AllowViteFrontend", policy =>
+    {
+        policy.WithOrigins("http://localhost:5173")
+              .AllowAnyHeader()
+              .AllowAnyMethod();
+    });
+});
+
 builder.Services.AddControllers()
     .AddJsonOptions(o =>
     {
@@ -44,6 +54,7 @@ builder.Services.AddSwaggerGen(c =>
 
 var app = builder.Build();
 
+app.UseCors("AllowViteFrontend");
 app.UseMiddleware<ExceptionHandlingMiddleware>();
 app.UseMiddleware<BreederIdentificationMiddleware>();
 
