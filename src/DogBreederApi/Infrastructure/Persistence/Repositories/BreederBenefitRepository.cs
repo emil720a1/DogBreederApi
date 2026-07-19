@@ -14,4 +14,13 @@ public class BreederBenefitRepository : IBreederBenefitRepository
     {
         return await _db.BreederBenefits.FirstOrDefaultAsync(b => b.BreederId == breederId, ct);
     }
+
+    public async Task<bool> TryConsumeFreePublishAtomicAsync(Guid breederId, CancellationToken ct = default)
+    {
+        var updatedRows = await _db.BreederBenefits
+            .Where(b => b.BreederId == breederId && b.UsedCount < b.FreeLimit)
+            .ExecuteUpdateAsync(s => s.SetProperty(b => b.UsedCount, b => b.UsedCount + 1), ct);
+            
+        return updatedRows > 0;
+    }
 }

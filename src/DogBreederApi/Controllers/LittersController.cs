@@ -11,18 +11,16 @@ namespace DogBreederApi.Controllers;
 public class LittersController : ControllerBase
 {
     private readonly ILitterAppService _litterAppService;
-    private readonly ICurrentBreederContext _breederContext;
 
-    public LittersController(ILitterAppService litterAppService, ICurrentBreederContext breederContext)
+    public LittersController(ILitterAppService litterAppService)
     {
         _litterAppService = litterAppService;
-        _breederContext = breederContext;
     }
 
     [HttpPost("{litterId:guid}/publish")]
     public async Task<IActionResult> Publish(Guid litterId, CancellationToken ct)
     {
-        var result = await _litterAppService.PublishAsync(litterId, _breederContext.BreederId, ct);
+        var result = await _litterAppService.PublishAsync(litterId, ct);
         return Ok(result);
     }
 
@@ -33,7 +31,7 @@ public class LittersController : ControllerBase
         [FromQuery][Range(1, 100, ErrorMessage = "pageSize must be between 1 and 100.")] int pageSize = 10,
         CancellationToken ct = default)
     {
-        var result = await _litterAppService.GetLittersAsync(_breederContext.BreederId, status, pageNumber, pageSize, ct);
+        var result = await _litterAppService.GetLittersAsync(status, pageNumber, pageSize, ct);
         return Ok(result);
     }
 }
