@@ -1,6 +1,7 @@
-import { LitterDto, PagedResponse, LitterStatus } from '../types';
+import type { LitterDto, PagedResponse } from '../types';
+import type { LitterStatus } from '../types';
 
-const API_BASE = 'http://localhost:5000/api';
+const API_BASE = import.meta.env.DEV ? 'http://localhost:5030/api' : '/api';
 
 export class ApiClient {
     private breederId: string | null = null;

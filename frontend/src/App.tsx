@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { apiClient } from './api/client';
-import { LitterDto, LitterStatus, PagedResponse } from './types';
+import type { LitterDto, LitterStatus, PagedResponse } from './types';
 
 export default function App() {
   const [breederId, setBreederId] = useState<string>('');
