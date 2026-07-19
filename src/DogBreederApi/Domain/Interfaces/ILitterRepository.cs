@@ -7,6 +7,7 @@ namespace DogBreederApi.Domain.Interfaces;
 public interface ILitterRepository
 {
     Task<Litter?> GetByIdAsync(Guid litterId, CancellationToken ct = default);
+    Task<bool> TryPublishAtomicAsync(Guid litterId, Guid breederId, CancellationToken ct = default);
 
     Task<IReadOnlyList<LitterDto>> GetLittersProjectedAsync(
         Guid breederId, LitterStatus? statusFilter,

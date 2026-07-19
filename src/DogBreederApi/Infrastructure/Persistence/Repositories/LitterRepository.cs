@@ -17,6 +17,15 @@ public class LitterRepository : ILitterRepository
         return await _db.Litters.FirstOrDefaultAsync(l => l.Id == litterId, ct);
     }
 
+    public async Task<bool> TryPublishAtomicAsync(Guid litterId, Guid breederId, CancellationToken ct = default)
+    {
+        var updatedRows = await _db.Litters
+            .Where(l => l.Id == litterId && l.BreederId == breederId && l.Status == LitterStatus.Approved)
+            .ExecuteUpdateAsync(s => s.SetProperty(l => l.Status, LitterStatus.Published), ct);
+            
+        return updatedRows > 0;
+    }
+
     public async Task<IReadOnlyList<LitterDto>> GetLittersProjectedAsync(
         Guid breederId, LitterStatus? statusFilter,
         int pageNumber, int pageSize,

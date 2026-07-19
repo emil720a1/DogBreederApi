@@ -4,6 +4,7 @@ using DogBreederApi.Domain.Entities;
 using DogBreederApi.Domain.Enums;
 using DogBreederApi.Domain.Exceptions;
 using DogBreederApi.Domain.Interfaces;
+using Microsoft.EntityFrameworkCore;
 
 namespace DogBreederApi.Application.Services;
 
@@ -16,6 +17,7 @@ public class LitterAppService : ILitterAppService
     private readonly INotificationService _notificationService;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<LitterAppService> _logger;
+    private readonly ICurrentBreederContext _breederContext;
 
     public LitterAppService(
         ILitterRepository litterRepo,
@@ -24,7 +26,8 @@ public class LitterAppService : ILitterAppService
         IUnitOfWork unitOfWork,
         INotificationService notificationService,
         TimeProvider timeProvider,
-        ILogger<LitterAppService> logger)
+        ILogger<LitterAppService> logger,
+        ICurrentBreederContext breederContext)
     {
         _litterRepo = litterRepo;
         _benefitRepo = benefitRepo;
@@ -33,64 +36,65 @@ public class LitterAppService : ILitterAppService
         _notificationService = notificationService;
         _timeProvider = timeProvider;
         _logger = logger;
+        _breederContext = breederContext;
     }
 
-    public async Task<LitterDto> PublishAsync(Guid litterId, Guid breederId, CancellationToken ct = default)
+    public async Task<LitterDto> PublishAsync(Guid litterId, CancellationToken ct = default)
     {
-        var litter = await _litterRepo.GetByIdAsync(litterId, ct);
-        if (litter is null)
-            throw new NotFoundException($"Litter with id '{litterId}' was not found.");
+        var breederId = _breederContext.BreederId;
 
-        litter.EnsureOwnedBy(breederId);
-
-        var benefit = await _benefitRepo.GetByBreederIdAsync(breederId, ct);
-        if (benefit is null)
-            throw new NotFoundException($"Breeder benefit record for breeder '{breederId}' was not found.");
-
-        // Limit exceeded — log attempt (best-effort) and throw DomainException
-        if (!benefit.HasFreePublishesAvailable)
-        {
-            await _auditLogRepo.AddAsync(
-                AuditLog.Create(litterId, "Publish attempt failed - limits exceeded", _timeProvider), ct);
-
-            try
-            {
-                await _unitOfWork.SaveChangesAsync(ct);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to write audit log for exceeded limit on litter {LitterId}", litterId);
-            }
-
-            throw new DomainException($"Free publish limit exceeded. Limit: {benefit.FreeLimit}, Used: {benefit.UsedCount}.");
-        }
-
-        // Start transaction for successful publish
         await _unitOfWork.BeginTransactionAsync(ct);
 
-        benefit.ConsumeFreePublish();
-        litter.Publish();
+        try
+        {
+            var limitConsumed = await _benefitRepo.TryConsumeFreePublishAtomicAsync(breederId, ct);
+            if (!limitConsumed)
+            {
+                await _auditLogRepo.AddAsync(
+                    AuditLog.Create(litterId, "Publish attempt failed - limits exceeded", _timeProvider), ct);
+                
+                await _unitOfWork.SaveChangesAsync(ct);
+                await _unitOfWork.CommitTransactionAsync(ct);
+                
+                throw new DomainException("Free publish limit exceeded.");
+            }
 
-        await _auditLogRepo.AddAsync(
-            AuditLog.Create(litterId, "Published for free", _timeProvider), ct);
+            var litterPublished = await _litterRepo.TryPublishAtomicAsync(litterId, breederId, ct);
+            if (!litterPublished)
+            {
+                await _unitOfWork.RollbackTransactionAsync(ct);
+                throw new DomainException($"Failed to publish litter {litterId}. It may not exist, is not owned by you, or is already published.");
+            }
 
-        await _unitOfWork.SaveChangesAsync(ct);
-        await _unitOfWork.CommitTransactionAsync(ct);
+            await _auditLogRepo.AddAsync(
+                AuditLog.Create(litterId, "Published for free", _timeProvider), ct);
 
-        _logger.LogInformation(
-            "Litter {LitterId} published for breeder {BreederId}. Used {Used}/{Limit}",
-            litterId, breederId, benefit.UsedCount, benefit.FreeLimit);
+            await _unitOfWork.SaveChangesAsync(ct);
+            await _unitOfWork.CommitTransactionAsync(ct);
+        }
+        catch (DomainException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            await _unitOfWork.RollbackTransactionAsync(ct);
+            throw;
+        }
 
-        // Do not call notifications inside the transaction
+        _logger.LogInformation("Litter {LitterId} published for breeder {BreederId}.", litterId, breederId);
+
         await _notificationService.SendPublishedEmailAsync(breederId, litterId, ct);
 
-        return LitterDto.FromEntity(litter);
+        var litter = await _litterRepo.GetByIdAsync(litterId, ct);
+        return LitterDto.FromEntity(litter!);
     }
 
     public async Task<PagedResponse<LitterDto>> GetLittersAsync(
-        Guid breederId, LitterStatus? statusFilter,
+        LitterStatus? statusFilter,
         int pageNumber, int pageSize, CancellationToken ct = default)
     {
+        var breederId = _breederContext.BreederId;
         var totalCount = await _litterRepo.CountByBreederIdAsync(breederId, statusFilter, ct);
         var dtos = await _litterRepo.GetLittersProjectedAsync(breederId, statusFilter, pageNumber, pageSize, ct);
         return new PagedResponse<LitterDto>(dtos, pageNumber, pageSize, totalCount);

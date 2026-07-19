@@ -11,6 +11,7 @@ using DogBreederApi.Domain.Entities;
 using DogBreederApi.Domain.Enums;
 using DogBreederApi.Domain.Exceptions;
 using DogBreederApi.Domain.Interfaces;
+using DogBreederApi.Application.Interfaces;
 
 namespace DogBreederApi.Tests;
 
@@ -22,6 +23,7 @@ public class LitterAppServiceTests
     private readonly Mock<IUnitOfWork> _mockUnitOfWork;
     private readonly Mock<INotificationService> _mockNotificationService;
     private readonly Mock<ILogger<LitterAppService>> _mockLogger;
+    private readonly Mock<ICurrentBreederContext> _mockBreederContext;
     private readonly TimeProvider _timeProvider;
     
     private readonly LitterAppService _service;
@@ -34,6 +36,7 @@ public class LitterAppServiceTests
         _mockUnitOfWork = new Mock<IUnitOfWork>();
         _mockNotificationService = new Mock<INotificationService>();
         _mockLogger = new Mock<ILogger<LitterAppService>>();
+        _mockBreederContext = new Mock<ICurrentBreederContext>();
         _timeProvider = TimeProvider.System;
 
         _service = new LitterAppService(
@@ -43,7 +46,8 @@ public class LitterAppServiceTests
             _mockUnitOfWork.Object,
             _mockNotificationService.Object,
             _timeProvider,
-            _mockLogger.Object
+            _mockLogger.Object,
+            _mockBreederContext.Object
         );
     }
 
@@ -53,26 +57,30 @@ public class LitterAppServiceTests
         // Arrange
         var breederId = Guid.NewGuid();
         var litterId = Guid.NewGuid();
+        var litter = CreateLitter(litterId, breederId, LitterStatus.Published);
 
-        var litter = CreateLitter(litterId, breederId, LitterStatus.Approved);
-        var benefit = CreateBreederBenefit(breederId, freeLimit: 5, usedCount: 2);
+        _mockBreederContext.Setup(c => c.BreederId).Returns(breederId);
+
+        _mockBenefitRepo.Setup(x => x.TryConsumeFreePublishAtomicAsync(breederId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+            
+        _mockLitterRepo.Setup(x => x.TryPublishAtomicAsync(litterId, breederId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
 
         _mockLitterRepo.Setup(x => x.GetByIdAsync(litterId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(litter);
-            
-        _mockBenefitRepo.Setup(x => x.GetByBreederIdAsync(breederId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(benefit);
 
         // Act
-        var result = await _service.PublishAsync(litterId, breederId);
+        var result = await _service.PublishAsync(litterId);
 
         // Assert
-        litter.Status.Should().Be(LitterStatus.Published);
-        benefit.UsedCount.Should().Be(3); // 2 + 1 consumed limit
+        result.Should().NotBeNull();
+        result.Id.Should().Be(litterId);
 
         _mockUnitOfWork.Verify(x => x.BeginTransactionAsync(It.IsAny<CancellationToken>()), Times.Once);
         _mockUnitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
         _mockUnitOfWork.Verify(x => x.CommitTransactionAsync(It.IsAny<CancellationToken>()), Times.Once);
+        _mockUnitOfWork.Verify(x => x.RollbackTransactionAsync(It.IsAny<CancellationToken>()), Times.Never);
         
         _mockNotificationService.Verify(x => x.SendPublishedEmailAsync(breederId, litterId, It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -84,58 +92,95 @@ public class LitterAppServiceTests
         var breederId = Guid.NewGuid();
         var litterId = Guid.NewGuid();
 
-        var litter = CreateLitter(litterId, breederId, LitterStatus.Approved);
-        var benefit = CreateBreederBenefit(breederId, freeLimit: 3, usedCount: 3); // Free limit reached
+        _mockBreederContext.Setup(c => c.BreederId).Returns(breederId);
 
-        _mockLitterRepo.Setup(x => x.GetByIdAsync(litterId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(litter);
-            
-        _mockBenefitRepo.Setup(x => x.GetByBreederIdAsync(breederId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(benefit);
+        // Simulate atomic update returning false (limit exceeded)
+        _mockBenefitRepo.Setup(x => x.TryConsumeFreePublishAtomicAsync(breederId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
 
         // Act
-        Func<Task> act = async () => await _service.PublishAsync(litterId, breederId);
+        Func<Task> act = async () => await _service.PublishAsync(litterId);
 
         // Assert
-        await act.Should().ThrowAsync<DomainException>();
+        await act.Should().ThrowAsync<DomainException>().WithMessage("Free publish limit exceeded.");
 
         // Verify Audit Log was written and saved for the failed attempt
         _mockAuditLogRepo.Verify(x => x.AddAsync(It.IsAny<AuditLog>(), It.IsAny<CancellationToken>()), Times.Once);
-        _mockUnitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+        _mockUnitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once); // Saves audit log
+        _mockUnitOfWork.Verify(x => x.CommitTransactionAsync(It.IsAny<CancellationToken>()), Times.Once); // Commits audit log
         
-        // Verify we did not commit a transaction for publishing
-        _mockUnitOfWork.Verify(x => x.CommitTransactionAsync(It.IsAny<CancellationToken>()), Times.Never);
+        // Verify we did not attempt to publish
+        _mockLitterRepo.Verify(x => x.TryPublishAtomicAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
         _mockNotificationService.Verify(x => x.SendPublishedEmailAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
-    public async Task PublishAsync_WhenBreederDoesNotOwnLitter_ShouldThrowForbiddenException()
+    public async Task PublishAsync_WhenLitterNotFoundOrNotOwned_ShouldRollbackAndThrowDomainException()
     {
         // Arrange
-        var ownerBreederId = Guid.NewGuid();
-        var requestingBreederId = Guid.NewGuid(); // A different breeder ID
+        var breederId = Guid.NewGuid();
         var litterId = Guid.NewGuid();
 
-        var litter = CreateLitter(litterId, ownerBreederId, LitterStatus.Approved);
+        _mockBreederContext.Setup(c => c.BreederId).Returns(breederId);
 
-        _mockLitterRepo.Setup(x => x.GetByIdAsync(litterId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(litter);
+        _mockBenefitRepo.Setup(x => x.TryConsumeFreePublishAtomicAsync(breederId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        // Simulate atomic update returning false (litter not found, wrong status, or wrong owner)
+        _mockLitterRepo.Setup(x => x.TryPublishAtomicAsync(litterId, breederId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
 
         // Act
-        Func<Task> act = async () => await _service.PublishAsync(litterId, requestingBreederId);
+        Func<Task> act = async () => await _service.PublishAsync(litterId);
 
         // Assert
-        await act.Should().ThrowAsync<ForbiddenException>();
+        await act.Should().ThrowAsync<DomainException>().WithMessage($"Failed to publish litter {litterId}*");
 
-        // Ensure no persistence or notifications occurred
-        _mockUnitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+        // Verify transaction was rolled back to revert the TryConsumeFreePublishAtomicAsync
+        _mockUnitOfWork.Verify(x => x.BeginTransactionAsync(It.IsAny<CancellationToken>()), Times.Once);
+        _mockUnitOfWork.Verify(x => x.RollbackTransactionAsync(It.IsAny<CancellationToken>()), Times.Once);
+        _mockUnitOfWork.Verify(x => x.CommitTransactionAsync(It.IsAny<CancellationToken>()), Times.Never);
+        
+        // Ensure no notifications occurred
+        _mockNotificationService.Verify(x => x.SendPublishedEmailAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task PublishAsync_WhenGeneralExceptionOccurs_ShouldRollbackAndRethrow()
+    {
+        // Arrange
+        var breederId = Guid.NewGuid();
+        var litterId = Guid.NewGuid();
+
+        _mockBreederContext.Setup(c => c.BreederId).Returns(breederId);
+
+        _mockBenefitRepo.Setup(x => x.TryConsumeFreePublishAtomicAsync(breederId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        _mockLitterRepo.Setup(x => x.TryPublishAtomicAsync(litterId, breederId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        // Simulate a general failure during SaveChangesAsync (e.g. AuditLog insert fails)
+        _mockUnitOfWork.Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Database connection lost"));
+
+        // Act
+        Func<Task> act = async () => await _service.PublishAsync(litterId);
+
+        // Assert
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("Database connection lost");
+
+        // Verify transaction was rolled back
+        _mockUnitOfWork.Verify(x => x.BeginTransactionAsync(It.IsAny<CancellationToken>()), Times.Once);
+        _mockUnitOfWork.Verify(x => x.RollbackTransactionAsync(It.IsAny<CancellationToken>()), Times.Once);
+        _mockUnitOfWork.Verify(x => x.CommitTransactionAsync(It.IsAny<CancellationToken>()), Times.Never);
+
+        // Verify no notification was sent
         _mockNotificationService.Verify(x => x.SendPublishedEmailAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // --- Test Helpers ---
-    // DDD entities with private setters usually require reflection or specialized test constructors.
-    // Reflection is used here to safely Arrange the objects in required states.
-
     private Litter CreateLitter(Guid id, Guid breederId, LitterStatus status)
     {
         var litter = (Litter)Activator.CreateInstance(typeof(Litter), nonPublic: true)!;
@@ -145,18 +190,10 @@ public class LitterAppServiceTests
         return litter;
     }
 
-    private BreederBenefit CreateBreederBenefit(Guid breederId, int freeLimit, int usedCount)
-    {
-        var benefit = (BreederBenefit)Activator.CreateInstance(typeof(BreederBenefit), nonPublic: true)!;
-        SetPrivateProperty(benefit, "BreederId", breederId);
-        SetPrivateProperty(benefit, "FreeLimit", freeLimit);
-        SetPrivateProperty(benefit, "UsedCount", usedCount);
-        return benefit;
-    }
-
     private void SetPrivateProperty<T>(T instance, string propertyName, object value)
     {
         var prop = typeof(T).GetProperty(propertyName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
         prop?.SetValue(instance, value);
     }
 }
+
