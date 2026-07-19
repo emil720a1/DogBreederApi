@@ -1,0 +1,23 @@
+# Backend
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+WORKDIR /src
+
+# Copy solution and project files for restore
+COPY DogBreederApi.sln ./
+COPY src/DogBreederApi/DogBreederApi.csproj src/DogBreederApi/
+COPY tests/DogBreederApi.Tests/DogBreederApi.Tests.csproj tests/DogBreederApi.Tests/
+RUN dotnet restore
+
+# Copy everything else and build
+COPY . .
+RUN dotnet publish src/DogBreederApi/DogBreederApi.csproj -c Release -o /app/publish --no-restore
+
+# Runtime stage
+FROM mcr.microsoft.com/dotnet/aspnet:8.0
+WORKDIR /app
+COPY --from=build /app/publish .
+
+ENV ASPNETCORE_URLS=http://+:5030
+EXPOSE 5030
+
+ENTRYPOINT ["dotnet", "DogBreederApi.dll"]
