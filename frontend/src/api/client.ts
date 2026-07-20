@@ -21,7 +21,7 @@ export class ApiClient {
     }
 
     async getLitters(status?: LitterStatus, pageNumber = 1, pageSize = 10): Promise<PagedResponse<LitterDto>> {
-        const url = new URL(`${API_BASE}/litters`);
+        const url = new URL(`${API_BASE}/litters`, window.location.origin);
         url.searchParams.append('pageNumber', pageNumber.toString());
         url.searchParams.append('pageSize', pageSize.toString());
         if (status) {
